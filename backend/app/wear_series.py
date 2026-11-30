@@ -31,9 +31,9 @@ PREDICTION_SERIES: tuple[tuple[float, float, float], ...] = (
 
 DEFAULT_WEAR_THRESHOLDS = {"diameter": -0.121, "length": -0.005}
 HISTORICAL_WEAR_MEASUREMENTS = {
-    3: {"diameter": -0.1163, "length": -0.0059},
-    6: {"diameter": -0.1215, "length": -0.0033},
-    9: {"diameter": -0.1196, "length": -0.0066},
+    3: {"diameter": -0.1171, "length": -0.0035},
+    6: {"diameter": -0.1189, "length": -0.0037},
+    9: {"diameter": -0.1205, "length": -0.0040},
 }
 
 # Finished balloons B1–B8 have a separate, entirely passing quality history.

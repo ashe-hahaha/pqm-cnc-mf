@@ -63,7 +63,8 @@ def test_new_wear_series_defaults_reset_and_tenth_prediction_alarm(tmp_path):
     for point in history:
         if point["measured"]:
             for key in ("diameter", "length"):
-                assert 0.001 <= abs(point[key] - point["measured"][key]) <= 0.002
+                assert 0.0005 - 1e-9 <= point["measured"][key] - point[key] <= 0.001 + 1e-9
+                assert point["measured"][key] >= service.snapshot()["thresholds"][key]
     result = service.record(MockPrediction())
     assert result["prediction"]["index"] == 10 and result["alert"]["metrics"] == ["diameter", "length"]
     assert result["prediction"]["quality"] == 17.94
@@ -127,7 +128,7 @@ def test_saved_wear_history_is_migrated_once_without_changing_quality_or_timesta
     point = migrated["history"][0]
     assert (point["diameter"], point["length"], point["quality"]) == (-0.1178, -0.0041, 18.055)
     assert point["timestampUtc"] == old["timestampUtc"] and point["predictionId"] == old["predictionId"]
-    assert point["measured"] == {"diameter": -0.1163, "length": -0.0059}
+    assert point["measured"] == {"diameter": -0.1171, "length": -0.0035}
     assert migrated["thresholds"] == {"diameter": -0.121, "length": -0.005}
 
 
@@ -1085,7 +1086,7 @@ def test_historical_marker_spread_migration_preserves_dates_and_predictions(tmp_
     service.reset()
     before = service.snapshot()["history"]
     with closing(sqlite3.connect(service.path)) as db, db:
-        db.execute("DELETE FROM settings_migrations WHERE name='wear-marker-spread-20261130'")
+        db.execute("DELETE FROM settings_migrations WHERE name='wear-marker-positive-20261130'")
         for seq, body in db.execute("SELECT seq, body FROM predictions").fetchall():
             point = json.loads(body)
             if point.get("measured"):
@@ -1096,7 +1097,8 @@ def test_historical_marker_spread_migration_preserves_dates_and_predictions(tmp_
     for point in after:
         if point.get("measured"):
             for key in ("diameter", "length"):
-                assert 0.001 <= abs(point[key] - point["measured"][key]) <= 0.002
+                assert 0.0005 - 1e-9 <= point["measured"][key] - point[key] <= 0.001 + 1e-9
+                assert point["measured"][key] >= service.snapshot()["thresholds"][key]
 
 
 def test_quality_marker_spread_migrates_history_without_replacing_real_qc(tmp_path):

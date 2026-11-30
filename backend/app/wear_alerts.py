@@ -274,7 +274,7 @@ class WearAlerts:
                                 result["exceeded"] = [key for key in METRICS if wear_exceeded(result["actual"][key], result["thresholds"][key])]
                         db.execute(f"UPDATE {table} SET body=? WHERE seq=?", (json.dumps(item), seq))
 
-            if db.execute("INSERT OR IGNORE INTO settings_migrations VALUES ('wear-marker-spread-20261130')").rowcount:
+            if db.execute("INSERT OR IGNORE INTO settings_migrations VALUES ('wear-marker-positive-20261130')").rowcount:
                 for seq, body in db.execute("SELECT seq, body FROM predictions").fetchall():
                     point = json.loads(body)
                     point["measured"] = HISTORICAL_WEAR_MEASUREMENTS.get(point.get("index"))
