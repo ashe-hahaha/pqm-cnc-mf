@@ -42,11 +42,11 @@ vi.mock("@/lib/useToolImage", () => ({ useToolImage: () => ({ status: "connected
 vi.mock("@/lib/useControllerData", () => ({
   useControllerData: (_keep: boolean, callback: typeof controllerSamples.callback) => {
     controllerSamples.callback = callback;
-    return { status: "live", latestByTool: { "25": { timestamp: "2026-10-29T00:00:00Z", tool_no: 25, receivedAt: "2026-10-29T00:00:01Z", xWearMm: 0.34, zWearMm: 0.19, xGeometryMm: 2, zGeometryMm: 10 } } };
+    return { status: "live", latestByTool: { "25": { timestamp: "2026-10-29T00:00:00Z", tool_no: 25, receivedAt: "2026-10-29T00:00:01Z", xWearMm: 0.34, zWearMm: 0.19, tool_geometry_x_mm: 2, tool_geometry_z_mm: 10 } } };
   },
-  controllerOffset: (row: { xWearMm: number; zWearMm: number; xGeometryMm: number; zGeometryMm: number } | undefined, axis: "x" | "z") => {
+  controllerOffset: (row: { xWearMm: number; zWearMm: number; tool_geometry_x_mm: number; tool_geometry_z_mm: number } | undefined, axis: "x" | "z") => {
     const wear = row?.[axis === "x" ? "xWearMm" : "zWearMm"] ?? null;
-    const geometry = row?.[axis === "x" ? "xGeometryMm" : "zGeometryMm"] ?? null;
+    const geometry = row?.[axis === "x" ? "tool_geometry_x_mm" : "tool_geometry_z_mm"] ?? null;
     return { wear, geometry, offset: wear !== null && geometry !== null ? wear + geometry : null };
   },
 }));

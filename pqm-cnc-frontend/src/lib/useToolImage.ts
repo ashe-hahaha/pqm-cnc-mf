@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { observeToolImage } from "./toolImageMode";
 
 export type ToolImage = {
   captureId: string;
@@ -24,6 +25,7 @@ export function useToolImage() {
     const controller = new AbortController();
     const accept = (data: ToolImage) => {
       if (!active || !data || typeof data.receivedSequence !== "number" || !/^\/api\/tool-images\/[0-9a-f-]+\/image$/.test(data.imageUrl)) return;
+      observeToolImage(data);
       setImage(previous => previous && previous.receivedSequence > data.receivedSequence ? previous : { ...data, imageUrl: `${base}${data.imageUrl}` });
     };
     const source = new EventSource(`${base}/api/tool-images/events`);

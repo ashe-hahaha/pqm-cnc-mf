@@ -8,12 +8,12 @@ export type ControllerRow = {
   feed_rate?: number | null; spindle_speed?: number | null;
   AP?: number | null; AE?: number | null;
   xWearMm?: number | null; zWearMm?: number | null;
-  xGeometryMm?: number | null; zGeometryMm?: number | null;
+  tool_geometry_x_mm?: number | null; tool_geometry_z_mm?: number | null;
   tool_wear_x_mm?: number | null; tool_wear_z_mm?: number | null;
 };
 export function controllerOffset(row: ControllerRow | undefined, axis: "x" | "z") {
   const wear = row?.[axis === "x" ? "xWearMm" : "zWearMm"] ?? row?.[axis === "x" ? "tool_wear_x_mm" : "tool_wear_z_mm"];
-  const geometry = row?.[axis === "x" ? "xGeometryMm" : "zGeometryMm"];
+  const geometry = row?.[axis === "x" ? "tool_geometry_x_mm" : "tool_geometry_z_mm"];
   const valid = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
   return { wear: valid(wear) ? wear : null, geometry: valid(geometry) ? geometry : null,
     offset: valid(wear) && valid(geometry) ? wear + geometry : null };

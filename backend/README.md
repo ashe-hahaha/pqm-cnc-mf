@@ -94,7 +94,7 @@ frontend 的 dashboard Process context 信号区（四个 channel 分行显示�
 
 当前接入 latest 模式，不会自动用模拟数据替换真实信号，也未实现历史 Replay。上游只有历史数据时会明确显示 stale。
 
-Controller snapshots 随 signals 事件的 `process` 数组传递。Tool Wear 映射 diameter=xWearMm、length=zWearMm（兼容 tool_wear_x_mm/tool_wear_z_mm），geometry 读取 xGeometryMm/zGeometryMm；offset=geometry+wear，任一缺失显示 —。原 API 文档未定义 geometry，须上游实际返回这些字段才有值。
+Controller snapshots 随 signals 事件的 `process` 数组传递。Tool Wear 映射 diameter=xWearMm、length=zWearMm（兼容 tool_wear_x_mm/tool_wear_z_mm），geometry 按 `/ws/live` 文档读取 tool_geometry_x_mm/tool_geometry_z_mm；offset=geometry+wear，任一缺失显示 —，有效的 0 正常显示。
 
 ## 数据库 Tool Wear History
 

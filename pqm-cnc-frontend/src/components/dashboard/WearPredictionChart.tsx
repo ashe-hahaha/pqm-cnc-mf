@@ -18,9 +18,9 @@ export type MeasuredWear = { t: number; diameter: number | null; length: number 
 
 const WIDTH = 640;
 const HEIGHT = 210;
-const LEFT = 56;
-const TOP = 14;
-const PLOT_W = WIDTH - LEFT - 12;
+const LEFT = 76;
+const TOP = 24;
+const PLOT_W = WIDTH - LEFT - 76;
 const PLOT_H = HEIGHT - TOP - 30;
 
 /**
@@ -48,25 +48,31 @@ export function WearPredictionChart({
   const shown = SERIES.filter(item => visible[item.key]);
   const measuredShown = measured.filter(m => shown.some(item => m[item.key] !== null));
 
-  const values = [
-    ...shown.flatMap(item => points.map(point => point[item.key])),
-    ...shown.flatMap(item => measuredShown.flatMap(m => (m[item.key] === null ? [] : [m[item.key] as number]))),
-  ];
-  const dataMax = Math.max(0.05, ...values);
-  const dataMin = values.length ? Math.min(...values) : 0;
-  // The default threshold (999) means "not set" and is not drawn, otherwise it would flatten the curves.
+  // The legacy 999 sentinel is omitted from both the axis range and threshold lines.
   const limits = shown.flatMap(item => {
     const limit = thresholds?.[item.key];
-    return limit !== undefined && limit < THRESHOLD_NOT_SET ? [{ ...item, limit }] : [];
+    return limit !== undefined && Number.isFinite(limit) && limit < THRESHOLD_NOT_SET ? [{ ...item, limit }] : [];
   });
   const unsetNames = shown.filter(item => !limits.some(limit => limit.key === item.key)).map(item => item.short);
-  // Dynamic y range: it always reaches 0 and grows downwards when a value (a measured point can be negative) goes below it.
-  const dataTop = Math.max(dataMax, ...limits.map(item => item.limit));
-  const dataBottom = Math.min(0, dataMin, ...limits.map(item => item.limit));
-  const range = dataTop - dataBottom;
-  const max = dataTop + range * 0.18;
-  const min = dataBottom < 0 ? dataBottom - range * 0.08 : 0;
-  const y = (value: number) => TOP + PLOT_H * (1 - (value - min) / (max - min));
+  const scales = Object.fromEntries(SERIES.map(item => {
+    const values = [
+      ...points.map(point => point[item.key]),
+      ...measured.flatMap(m => m[item.key] === null ? [] : [m[item.key] as number]),
+      ...limits.filter(limit => limit.key === item.key).map(limit => limit.limit),
+    ].filter(Number.isFinite);
+    const low = values.length ? Math.min(...values) : 0;
+    const high = values.length ? Math.max(...values) : 0;
+    // A minimum span keeps constant/single-point series legible without forcing zero into view.
+    const span = Math.max(high - low, 0.0001);
+    const pad = span * 0.15;
+    const min = low - pad;
+    const max = high + pad;
+    return [item.key, { min, max, ticks: Array.from({ length: 4 }, (_, i) => min + (max - min) * i / 3) }];
+  })) as Record<SeriesKey, { min: number; max: number; ticks: number[] }>;
+  const y = (key: SeriesKey, value: number) => {
+    const { min, max } = scales[key];
+    return TOP + PLOT_H * (1 - (value - min) / (max - min));
+  };
 
   const times = [...points.map(p => Date.parse(p.timestampUtc)), ...measuredShown.map(m => m.t)];
   const t0 = Math.min(...times);
@@ -74,11 +80,7 @@ export function WearPredictionChart({
   const timeX = (t: number) => LEFT + (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0)) * PLOT_W;
   const indexX = (i: number) => LEFT + (points.length > 1 ? i / (points.length - 1) : 0.5) * PLOT_W;
   const px = (i: number) => (xMode === "time" ? timeX(Date.parse(points[i]!.timestampUtc)) : indexX(i));
-  const lineOf = (key: SeriesKey) => points.map((point, i) => `${i ? "L" : "M"}${px(i)},${y(point[key])}`).join(" ");
-  const step = (max - min) / 3;
-  const showZero = min < 0;
-  // With negative values a dedicated 0 line is drawn; ticks too close to it are dropped.
-  const ticks = [min, min + step, min + 2 * step, max].filter(value => !showZero || Math.abs(value) > (max - min) * 0.06);
+  const lineOf = (key: SeriesKey) => points.map((point, i) => `${i ? "L" : "M"}${px(i)},${y(key, point[key])}`).join(" ");
   const hovered = hover !== null ? points[hover] : undefined;
   const label = (point: WearPrediction, i: number) => `#${point.index ?? i + 1}`;
   const empty = points.length === 0 && measuredShown.length === 0;
@@ -119,32 +121,41 @@ export function WearPredictionChart({
             aria-label={`Predicted wear history, ${points.length} predictions, ${measuredShown.length} measured`} onMouseLeave={() => setHover(null)}>
             <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#38bdf8" stopOpacity="0.18" /><stop offset="100%" stopColor="#38bdf8" stopOpacity="0" /></linearGradient></defs>
             <rect x={LEFT} y={TOP} width={PLOT_W} height={PLOT_H} rx="3" fill="#0a1219" stroke="#243141" />
-            {ticks.map(value => <g key={value}>
-              <line x1={LEFT} x2={LEFT + PLOT_W} y1={y(value)} y2={y(value)} stroke="#243141" />
-              <text x={LEFT - 7} y={y(value) + 4} textAnchor="end" fontSize="10" fill="#8fa3b5">{value.toFixed(4)}</text>
-            </g>)}
-            {showZero && <g data-testid="zero-line">
-              <line x1={LEFT} x2={LEFT + PLOT_W} y1={y(0)} y2={y(0)} stroke="#4b6074" />
-              <text x={LEFT - 7} y={y(0) + 4} textAnchor="end" fontSize="10" fill="#c6d7e4">0.0000</text>
-            </g>}
+            {[0, 1, 2, 3].map(i => <line key={`grid-${i}`} x1={LEFT} x2={LEFT + PLOT_W}
+              y1={TOP + PLOT_H * i / 3} y2={TOP + PLOT_H * i / 3} stroke="#243141" />)}
+            {shown.map(item => {
+              const left = item.key === "diameter";
+              const x = left ? LEFT : LEFT + PLOT_W;
+              return <g key={`axis-${item.key}`} aria-label={`${item.label} Y axis`}>
+                <line x1={x} x2={x} y1={TOP} y2={TOP + PLOT_H} stroke={item.color} opacity="0.65" />
+                <text x={x} y={TOP - 10} textAnchor={left ? "start" : "end"} fontSize="9" fill={item.color}>
+                  {left ? "Diameter (mm)" : "Length (mm)"}
+                </text>
+                {scales[item.key].ticks.map(value => <g key={value}>
+                  <line x1={x} x2={x + (left ? -4 : 4)} y1={y(item.key, value)} y2={y(item.key, value)} stroke={item.color} />
+                  <text x={x + (left ? -7 : 7)} y={y(item.key, value) + 3} textAnchor={left ? "end" : "start"}
+                    fontSize="9" fill={item.color}>{value.toFixed(5)}</text>
+                </g>)}
+              </g>;
+            })}
             {visible.diameter && points.length > 1 && (
               <path d={`${lineOf("diameter")} L${px(points.length - 1)},${TOP + PLOT_H} L${px(0)},${TOP + PLOT_H} Z`} fill={`url(#${fillId})`} />
             )}
             {limits.map(item => <g key={`limit-${item.key}`}>
-              <line x1={LEFT} x2={LEFT + PLOT_W} y1={y(item.limit)} y2={y(item.limit)} stroke={item.color} strokeDasharray="5 4" opacity="0.8" />
-              <text x={LEFT + PLOT_W - 4} y={y(item.limit) - 5} textAnchor="end" fontSize="10" fill={item.color}>{item.short} limit {item.limit.toFixed(5)} mm</text>
+              <line x1={LEFT} x2={LEFT + PLOT_W} y1={y(item.key, item.limit)} y2={y(item.key, item.limit)} stroke={item.color} strokeDasharray="5 4" opacity="0.8" />
+              <text x={item.key === "diameter" ? LEFT + 4 : LEFT + PLOT_W - 4} y={y(item.key, item.limit) - 5} textAnchor={item.key === "diameter" ? "start" : "end"} fontSize="10" fill={item.color}>{item.short} limit {item.limit.toFixed(5)} mm</text>
             </g>)}
             {shown.map(item => <g key={item.key} aria-label={item.label}>
               {points.length > 1 && <path d={lineOf(item.key)} fill="none" stroke={item.color} strokeWidth="2.5" strokeLinejoin="round" />}
               {points.map((point, i) => (
-                <circle key={i} cx={px(i)} cy={y(point[item.key])} r={hover === i ? 5 : 3}
+                <circle key={i} cx={px(i)} cy={y(item.key, point[item.key])} r={hover === i ? 5 : 3}
                   fill={exceeds(item.key, point[item.key]) ? "#fb7185" : item.color} stroke={item.color} strokeWidth="1" />
               ))}
               {measuredShown.map((m, i) => {
                 const value = m[item.key];
                 if (value === null) return null;
                 const cx = timeX(m.t);
-                const cy = y(value);
+                const cy = y(item.key, value);
                 return (
                   <path key={`m-${i}`} d={`M${cx},${cy - 5} L${cx + 5},${cy} L${cx},${cy + 5} L${cx - 5},${cy} Z`}
                     fill="#0a1219" stroke={item.color} strokeWidth="1.8">

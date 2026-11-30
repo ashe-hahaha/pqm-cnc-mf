@@ -1,5 +1,6 @@
 "use client";
 
+import { useToolImageMode, setToolImageMode, resetToolImageMode } from "@/lib/toolImageMode";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Panel } from "./Panel";
 import type { WearEvent } from "./WearEventLog";
@@ -96,6 +97,7 @@ export function requestWearRefresh() {
 const RESET_EVENT = "pqm:wear-reset";
 /** Tell this page the demo was reset, so locally held events are dropped even if the live stream is down. */
 function requestWearReset() {
+  resetToolImageMode();
   window.dispatchEvent(new Event(RESET_EVENT));
 }
 
@@ -175,7 +177,7 @@ export function useWearAlertDemo(onEvent?: (events: WearEvent[]) => void, onRese
     };
     const stream = new EventSource(`${endpoint}/events`);
     stream.addEventListener("updated", load);
-    stream.addEventListener("reset", () => onResetRef.current?.());
+    stream.addEventListener("reset", () => { resetToolImageMode(); onResetRef.current?.(); });
     stream.addEventListener("wear_event", event => {
       onEventRef.current?.([JSON.parse((event as MessageEvent).data) as WearEvent]);
     });
@@ -352,6 +354,7 @@ export function WearAlertForm({ snapshot, settings = false, bare = false }: {
 /** Header icon button that opens the mock prediction form in a popover. */
 export function WearAlertPopover({ snapshot }: { snapshot: WearAlertSnapshot | null }) {
   const [open, setOpen] = useState(false);
+  const { mode: imageMode } = useToolImageMode();
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -384,6 +387,14 @@ export function WearAlertPopover({ snapshot }: { snapshot: WearAlertSnapshot | n
         <div id="wear-mock-popover" role="dialog" aria-label="Tool wear prediction"
           className="absolute right-0 top-full z-50 mt-2 w-[min(92vw,420px)] rounded-xl border border-[#243141] bg-[#121a24] p-3.5 shadow-xl shadow-black/40">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-[0.1em] text-[#8fa3b5]">Tool wear prediction</h2>
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[#314254] p-2 text-xs text-[#bbcfde]">
+            <span>Tool photo · {imageMode === "local" ? "Local images" : "Live Kafka"}</span>
+            <button type="button" role="switch" aria-label="Use local tool images" aria-checked={imageMode === "local"}
+              onClick={() => setToolImageMode(imageMode === "local" ? "live" : "local")}
+              className={`rounded-full border px-3 py-1 ${imageMode === "local" ? "border-sky-400 text-sky-300" : "border-[#385064] text-[#8296a8]"}`}>
+              {imageMode === "local" ? "Local" : "Live"}
+            </button>
+          </div>
           <WearAlertForm snapshot={snapshot} bare />
         </div>
       )}

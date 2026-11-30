@@ -3,6 +3,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToolImageBlock } from "./ToolImageBlock";
+import { resetToolImageMode, setToolImageMode } from "@/lib/toolImageMode";
+import { WearAlertPopover } from "./WearAlertDemo";
 
 class FakeSource extends EventTarget {
   static instances: FakeSource[] = [];
@@ -29,7 +31,7 @@ beforeEach(async () => {
   root = createRoot(host);
   await act(async () => root.render(React.createElement(ToolImageBlock)));
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); setToolImageMode("live"); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("shows any tool capture, replaces it on SSE, and ignores older snapshots", async () => {
   const source = FakeSource.instances[0];
@@ -56,4 +58,46 @@ it("retains the last image during disconnect and refreshes latest on reconnect",
   await act(async () => source.onopen?.());
   expect(host.querySelector("img")?.src).toContain(image(3).imageUrl);
   expect(host.textContent).toContain("Waiting for new captures");
+});
+
+
+it("switches local photos only for fresh captures and resets without replaying the latest image", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T01:00:00Z"));
+  const source = FakeSource.instances[0];
+  await act(async () => source.send("image", image(100)));
+  await act(async () => setToolImageMode("local"));
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-1.png");
+  expect(host.querySelector("time")).toBeNull();
+  // A reconnect snapshot of a pre-existing capture is not a new receipt.
+  await act(async () => source.send("image", image(100)));
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-1.png");
+  const fresh = { ...image(101), receivedAt: "2026-11-30T01:00:01Z" };
+  await act(async () => source.send("image", fresh));
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-2.png");
+  expect(host.querySelector("time")?.dateTime).toBe("2026-11-30T01:00:01.000Z");
+  await act(async () => { root.render(React.createElement("div")); });
+  await act(async () => root.render(React.createElement(ToolImageBlock)));
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-2.png");
+  await act(async () => resetToolImageMode());
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-1.png");
+  const remountedSource = FakeSource.instances.at(-1)!;
+  await act(async () => remountedSource.send("image", fresh));
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-1.png");
+  await act(async () => setToolImageMode("live"));
+  expect(host.querySelector("img")?.getAttribute("src")).toContain(fresh.imageUrl);
+});
+
+it("provides the mode switch inside the beaker menu and handles missing local files", async () => {
+  await act(async () => root.render(React.createElement(React.Fragment, null,
+    React.createElement(WearAlertPopover, { snapshot: null }), React.createElement(ToolImageBlock))));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Tool wear prediction"]')!.click());
+  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Use local tool images"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(localStorage.getItem("pqm.toolImage.mode")).toBe("local");
+  await act(async () => host.querySelector("img")!.dispatchEvent(new Event("error")));
+  expect(host.textContent).toContain("Local tool image not available.");
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
 });
