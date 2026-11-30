@@ -388,7 +388,7 @@ export function WearAlertPopover({ snapshot }: { snapshot: WearAlertSnapshot | n
           className="absolute right-0 top-full z-50 mt-2 w-[min(92vw,420px)] rounded-xl border border-[#243141] bg-[#121a24] p-3.5 shadow-xl shadow-black/40">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-[0.1em] text-[#8fa3b5]">Tool wear prediction</h2>
           <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[#314254] p-2 text-xs text-[#bbcfde]">
-            <span>Tool photo · {imageMode === "local" ? "Local images" : "Live Kafka"}</span>
+            <span>Tool photo / {imageMode === "local" ? "Local images" : "Live Kafka"}</span>
             <button type="button" role="switch" aria-label="Use local tool images" aria-checked={imageMode === "local"}
               onClick={() => setToolImageMode(imageMode === "local" ? "live" : "local")}
               className={`rounded-full border px-3 py-1 ${imageMode === "local" ? "border-sky-400 text-sky-300" : "border-[#385064] text-[#8296a8]"}`}>
