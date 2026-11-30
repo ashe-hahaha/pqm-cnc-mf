@@ -16,7 +16,7 @@ export const opsDashboardSeed: OpsDashboardSnapshot = {
     currentOperation: "Finish Boring",
     currentTool: "T06 (Ø20 Bore)",
     currentBalloonId: "b17",
-    material: "SS316L",
+    material: "SS304",
     batchCompleted: 23,
     batchTotal: 50,
     inspectedParts: 3,
