@@ -29,32 +29,24 @@ it("draws predicted lines, red points over threshold, threshold lines and measur
   expect(svg.querySelector('g[aria-label="Tool length wear"]')).not.toBeNull();
 });
 
-it("uses independent axes and keeps the length scale unchanged when diameter is hidden", async () => {
+it("uses one shared Y axis for both wear curves and retains it when a curve is hidden", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(React.createElement(WearPredictionChart, {
-    points: [point(1, -0.1152, -0.0038, "2026-11-11T00:00:00Z"), point(9, -0.121, -0.005, "2026-11-23T00:00:00Z")],
+    points: [point(1, -0.12, -0.004, "2026-11-11T00:00:00Z"), point(9, -0.005, -0.005, "2026-11-23T00:00:00Z")],
     thresholds: { diameter: -0.121, length: -0.005 },
-    measured: [{ t: Date.parse("2026-11-23T00:00:00Z"), diameter: -0.12098, length: -0.00499 }],
   })));
   const positions = (label: string) => [...host.querySelectorAll(`g[aria-label="${label}"] circle`)].map(node => Number(node.getAttribute("cy")));
-  const diameter = positions("Diameter wear");
-  const length = positions("Tool length wear");
-  // Each small variation spans most of the plot, despite their very different absolute values.
-  expect(Math.abs(diameter[0] - diameter[1])).toBeGreaterThan(100);
-  expect(Math.abs(length[0] - length[1])).toBeGreaterThan(100);
-  const left = host.querySelector('g[aria-label="Diameter wear Y axis"]')!;
-  const right = host.querySelector('g[aria-label="Tool length wear Y axis"]')!;
-  expect(left.textContent).toContain("Diameter (mm)");
-  expect(right.textContent).toContain("Length (mm)");
-  expect(left.textContent).not.toContain("0.00000");
-  expect(right.textContent).not.toContain("0.00000");
+  expect(positions("Diameter wear")[1]).toBe(positions("Tool length wear")[1]);
+  expect(positions("Diameter wear")[0]).toBeGreaterThan(positions("Tool length wear")[0]);
+  expect(host.querySelectorAll('g[aria-label$="Y axis"]')).toHaveLength(1);
+  expect(host.querySelector('g[aria-label="Wear Y axis"]')?.textContent).toContain("Wear (mm)");
   const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Toggle wear series"] button')!;
   await act(async () => toggle.click());
-  expect(host.querySelector('g[aria-label="Diameter wear Y axis"]')).toBeNull();
+  expect(host.querySelector('g[aria-label="Diameter wear"]')).toBeNull();
   expect(host.textContent).not.toContain("D limit");
-  expect(positions("Tool length wear")).toEqual(length);
+  expect(host.querySelectorAll('g[aria-label$="Y axis"]')).toHaveLength(1);
   await act(async () => root.unmount()); host.remove();
 });
 
