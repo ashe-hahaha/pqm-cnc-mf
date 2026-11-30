@@ -8,7 +8,7 @@ export const opsDashboardSeed: OpsDashboardSnapshot = {
   overallQuality: "good",
   job: {
     machineId: "mch-makino-slim3n",
-    machineCode: "Makino Slim3n",
+    machineCode: "Makino V61",
     productId: "pf-valve-a12",
     productCode: "VALVE BODY A12",
     workOrder: "WO-20260501-07",

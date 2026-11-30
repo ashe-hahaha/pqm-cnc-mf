@@ -136,8 +136,8 @@ export function JobContextHeader({
         <Field label="Product ID" value={product} />
         <Field label="Work Order" value={job.workOrder} />
         <Field label="Program" value="fxc_hole9" />
-        <Field label="Current Operation" value="Finishing Griding" />
-        <Field label="Current Tool" value="25(OSG ED-EM-6)" />
+        <Field label="Current Operation" value="Finish Grinding" />
+        <Field label="Current Tool" value="D25(OSG ED-EM-6)" />
         <Field label="Balloon" value={selected?.code ?? "—"} />
         <Field label="Material" value={job.material} />
         <ProgressField
