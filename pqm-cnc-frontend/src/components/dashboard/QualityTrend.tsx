@@ -43,7 +43,7 @@ export function QualityTrend({
               ooc ? "bg-bad text-[#0b1724]" : "bg-good/90 text-[#0b1724]",
             )}
           >
-            {ooc ? "Out of control" : "In control"}
+            {ooc ? "Out of control" : "In spec"}
           </span>
         ) : null
       }
