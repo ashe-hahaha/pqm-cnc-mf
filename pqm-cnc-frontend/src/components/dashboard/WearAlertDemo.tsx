@@ -129,7 +129,46 @@ const inspectionPath = (alertId: string, action: string) => `inspections/${encod
 /** "Yes, laser inspection": the backend starts waiting for new wear values and notifies Kafka (action: inspection). */
 export const confirmInspection = (alertId: string) => postInspection(`alerts/${encodeURIComponent(alertId)}/inspection`);
 /** "Yes, second run": the backend notifies Kafka (action: second_run). */
-export const requestSecondRun = (alertId: string) => postInspection(inspectionPath(alertId, "second-run"));
+const reworkRequests = new Map<string, Promise<WearInspection | null>>();
+const uncertainReworks = new Set<string>();
+async function readInspection(alertId: string): Promise<WearInspection | null> {
+  try {
+    const response = await fetch(`${endpoint}/inspections/${encodeURIComponent(alertId)}`, {
+      cache: "no-store", signal: AbortSignal.timeout(5000),
+    });
+    return response.ok ? await response.json() as WearInspection : null;
+  } catch { return null; }
+}
+export function requestSecondRun(alertId: string): Promise<WearInspection | null> {
+  const pending = reworkRequests.get(alertId);
+  if (pending) return pending;
+  const request = (async () => {
+    if (uncertainReworks.has(alertId)) {
+      const state = await readInspection(alertId);
+      if (!state) return null; // Do not submit again until the previous outcome can be checked.
+      uncertainReworks.delete(alertId);
+      if (state.status === "second_run_requested") { requestWearRefresh(); return state; }
+      if (state.status !== "result_ready") return null;
+    }
+    try {
+      const response = await fetch(`${endpoint}/${inspectionPath(alertId, "second-run")}`, {
+        method: "POST", signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) {
+        const result = await response.json() as WearInspection;
+        requestWearRefresh();
+        return result;
+      }
+    } catch { /* A timeout does not prove the backend rejected the command. */ }
+    uncertainReworks.add(alertId);
+    const state = await readInspection(alertId);
+    requestWearRefresh();
+    if (state) uncertainReworks.delete(alertId);
+    return state?.status === "second_run_requested" ? state : null;
+  })().finally(() => { reworkRequests.delete(alertId); });
+  reworkRequests.set(alertId, request);
+  return request;
+}
 export const dismissInspection = (alertId: string) => postInspection(inspectionPath(alertId, "dismiss"));
 /** Demo: pretend the controller reported these wear values after the inspection. */
 export const simulateInspectionWear = (alertId: string, diameter: number, length: number) =>

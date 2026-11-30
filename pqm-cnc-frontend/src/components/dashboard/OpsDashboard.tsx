@@ -133,7 +133,11 @@ export function OpsDashboard({ data: seed }: { data: OpsDashboardSnapshot }) {
   const seenTasks = useRef<Set<string> | null>(null);
   const [openedTask, setOpenedTask] = useState<{ id: string; manual: boolean } | null>(null);
   const [taskError, setTaskError] = useState("");
-  const activeTask = wearDemo?.tasks?.find(task => task.id === openedTask?.id
+  const reworkInFlight = useRef(new Map<string, Promise<void>>());
+  const openedTaskRef = useRef(openedTask);
+  openedTaskRef.current = openedTask;
+  const completedTasks = useRef(new Set<string>());
+  const activeTask = wearDemo?.tasks?.find(task => !completedTasks.current.has(task.id) && task.id === openedTask?.id
     && (!task.deferred || openedTask.manual));
   useEffect(() => {
     const tasks = wearDemo?.tasks;
@@ -142,20 +146,21 @@ export function OpsDashboard({ data: seed }: { data: OpsDashboardSnapshot }) {
       seenTasks.current = new Set(tasks.map(task => task.id));
       return;
     }
-    const fresh = tasks.filter(task => !seenTasks.current!.has(task.id));
+    const fresh = tasks.filter(task => !completedTasks.current.has(task.id) && !seenTasks.current!.has(task.id));
     fresh.forEach(task => seenTasks.current!.add(task.id));
     const next = fresh.find(task => !task.deferred && (task.kind === "rework" || monitor === "quality"));
     if (next && !activeTask) { setTaskError(""); setOpenedTask({ id: next.id, manual: false }); }
     else if (openedTask && !tasks.some(task => task.id === openedTask.id)) setOpenedTask(null);
   }, [wearDemo?.tasks, monitor, activeTask, openedTask]);
   const postponeTask = useCallback(() => {
-    if (!activeTask) return;
+    if (!activeTask || reworkInFlight.current.has(activeTask.id)) return;
     void deferWearTask(activeTask.id).then(ok => {
       if (ok) { setOpenedTask(p => p?.id === activeTask.id ? null : p); setTaskError(""); }
       else setTaskError("Could not defer task. Please try again.");
     });
   }, [activeTask]);
   const openTask = useCallback((task: WearTask) => {
+    if (completedTasks.current.has(task.id) || reworkInFlight.current.has(task.id)) return;
     setTaskError("");
     setOpenedTask({ id: task.id, manual: true });
     setMonitor(task.kind === "inspection" ? "quality" : "tool-wear");
@@ -168,11 +173,23 @@ export function OpsDashboard({ data: seed }: { data: OpsDashboardSnapshot }) {
       setMonitor("tool-wear");
     });
   }, []);
-  const secondRun = useCallback((alertId: string) => {
-    void requestSecondRun(alertId).then(result => {
-      if (result) { setOpenedTask(p => p?.id === `rework:${alertId}` ? null : p); setMonitor("quality"); }
-      else setTaskError("Could not confirm rework. Please try again.");
-    });
+  const secondRun = useCallback((alertId: string): Promise<void> => {
+    const id = `rework:${alertId}`;
+    const pending = reworkInFlight.current.get(id);
+    if (pending) return pending;
+    setTaskError("");
+    const request = requestSecondRun(alertId).then(result => {
+      const current = openedTaskRef.current;
+      if (result) {
+        completedTasks.current.add(id);
+        setOpenedTask(p => p?.id === id ? null : p);
+        if (!current || current.id === id) { setTaskError(""); setMonitor("quality"); }
+      } else if (current?.id === id) {
+        setTaskError("Could not verify rework confirmation. Check the connection and try again.");
+      }
+    }).finally(() => { reworkInFlight.current.delete(id); });
+    reworkInFlight.current.set(id, request);
+    return request;
   }, []);
   // Start on the live quality balloon (B9): its trend is visible right away.
   const initialInspectId =
@@ -461,7 +478,7 @@ export function OpsDashboard({ data: seed }: { data: OpsDashboardSnapshot }) {
           onLayoutLockedChange={setLayoutLocked}
           monitorTabs={monitorTabs}
           actions={monitor === "quality" ? <WearAlertPopover snapshot={wearDemo} /> : undefined}
-          notifications={<WearTaskBell tasks={wearDemo?.tasks ?? []} onOpen={openTask} />}
+          notifications={<WearTaskBell tasks={(wearDemo?.tasks ?? []).filter(task => !completedTasks.current.has(task.id))} onOpen={openTask} />}
         />
 
         <div className="flex-1 overflow-auto p-3">

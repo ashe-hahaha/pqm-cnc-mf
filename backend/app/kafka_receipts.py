@@ -50,16 +50,19 @@ class KafkaReceiptTracker:
                                   f'{body["topic"]}[{body["partition"]}] offset={body["offset"]} · {detail}',
                            event_id=f"{receipt_id}:{state}:{now}")
 
+    def due_receipts(self, now):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT id, body, published, deadline, last_log, check_state FROM kafka_receipts "
+                              "WHERE status='pending' AND (next_check<=? OR deadline<=?)", (now, now)).fetchall()
+
     async def check_once(self, admin=None):
         now = time.time()
-        with closing(sqlite3.connect(self.path)) as db:
-            rows = db.execute("SELECT id, body, published, deadline, last_log, check_state FROM kafka_receipts "
-                              "WHERE status='pending' AND (next_check<=? OR deadline<=?)", (now, now)).fetchall()
+        rows = await asyncio.to_thread(self.due_receipts, now)
         due = []
         for receipt_id, encoded, published, deadline, last_log, previous_state in rows:
             body = json.loads(encoded)
             if now >= deadline:
-                self.update(receipt_id, body, now, status="timed_out", state="timeout",
+                await asyncio.to_thread(self.update, receipt_id, body, now, status="timed_out", state="timeout",
                             label="Consumption confirmation timed out", detail="No commit confirmation before deadline; no automatic resend")
             else:
                 due.append((receipt_id, body, published, last_log, previous_state))
@@ -103,7 +106,7 @@ class KafkaReceiptTracker:
                 label = "Consumer offset committed"
             elif (state != previous_state and state != "waiting") or checked - last_log >= self.settings.tool_wear_alert_consume_log_seconds:
                 label = "Awaiting consumer commit" if state == "waiting" else "Consumer commit check unavailable"
-            self.update(receipt_id, body, checked, status="committed" if state == "committed" else "pending",
+            await asyncio.to_thread(self.update, receipt_id, body, checked, status="committed" if state == "committed" else "pending",
                         state=state, label=label,
                         detail=f'elapsed={int(checked - published)}s · ' + (f"query failed: {error}" if error else
                                "no committed offset" if committed < 0 else f"committed offset={committed}; this is not an execution ACK"))
@@ -114,5 +117,5 @@ class KafkaReceiptTracker:
                 await self.check_once()
             except Exception as exc:
                 # Monitoring failure must never requeue a machine command or stop delivery.
-                self.log_event("Kafka consumption monitor error", None, detail=type(exc).__name__)
+                await asyncio.to_thread(self.log_event, "Kafka consumption monitor error", None, detail=type(exc).__name__)
             await asyncio.sleep(self.settings.tool_wear_alert_consume_check_seconds)

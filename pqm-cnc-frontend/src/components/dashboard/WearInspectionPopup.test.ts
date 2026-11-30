@@ -58,3 +58,27 @@ it("shows wear with five decimals without threshold comparisons and asks for a s
   expect(onDismiss).toHaveBeenCalledTimes(2);
   act(() => root.unmount());
 });
+
+
+it("locks rapid rework clicks, Later and Escape while confirmation is pending", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  let complete!: () => void;
+  const pending = new Promise<void>(resolve => { complete = resolve; });
+  const onSecondRun = vi.fn(() => pending), onDismiss = vi.fn();
+  await act(async () => root.render(React.createElement(WearInspectionPopup, { inspection: inspection(), onSecondRun, onDismiss })));
+  const confirm = host.querySelectorAll("button")[1];
+  const later = host.querySelectorAll("button")[0];
+  await act(async () => { confirm.click(); confirm.click(); later.click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  expect(onSecondRun).toHaveBeenCalledTimes(1);
+  expect(onDismiss).not.toHaveBeenCalled();
+  expect(confirm.disabled).toBe(true);
+  expect(later.disabled).toBe(true);
+  expect(host.querySelector('[role="alertdialog"]')?.getAttribute("aria-busy")).toBe("true");
+  await act(async () => complete());
+  expect(confirm.disabled).toBe(false);
+  await act(async () => later.click());
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount()); host.remove();
+});

@@ -141,6 +141,7 @@ class WearAlerts:
 
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.event_loop = None
         self.PREDICTION_DELAY_S = settings.tool_wear_prediction_delay_seconds  # simulated prediction time
         self.nc = {"value": None, "seenAt": None, "lastTriggerAt": None}
         self.nc_last_trigger = None  # monotonic time of the last automatic trigger
@@ -155,6 +156,7 @@ class WearAlerts:
         self.listeners: set[asyncio.Queue] = set()
         self.last_failure_event: dict[tuple[str, str], float] = {}
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS thresholds (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS settings_migrations (name TEXT PRIMARY KEY);
@@ -571,13 +573,16 @@ class WearAlerts:
 
     def request_second_run(self, alert_id):
         """Operator chose "second run" after seeing the inspection result: notify Kafka (second_run) once."""
+        started = time.perf_counter()
         now = datetime.now(timezone.utc).isoformat()
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            locked = time.perf_counter()
             inspection = self.get_inspection(db, alert_id)
             if inspection is None:
                 raise HTTPException(404, "Unknown inspection")
             if inspection["status"] == "second_run_requested":
+                logger.info("Rework confirmation already accepted alertId=%s db_wait_ms=%.1f", alert_id, (locked - started) * 1000)
                 return inspection
             if inspection["status"] != "result_ready":
                 raise HTTPException(409, "No inspection image to act on")
@@ -585,11 +590,22 @@ class WearAlerts:
             db.execute("UPDATE inspections SET body=? WHERE alert_id=?", (json.dumps(inspection), alert_id))
             event = self.kafka_event(ACTION_SECOND_RUN, alert_id, inspection["machineId"], inspection["toolNo"], now)
             queued = self.queue_kafka(db, event)
+        committed = time.perf_counter()
         self.log_event("Second run requested", inspection["toolNo"], event_id=f'{alert_id}:second_run')
         if queued:
             self.log_event("Notification queued", inspection["toolNo"],
                            detail=f"{self.destination_label('kafka')} · {ACTION_SECOND_RUN}",
                            event_id=f'{event["eventId"]}:kafka:queued')
+        logger.info("Rework confirmation saved alertId=%s db_wait_ms=%.1f transaction_ms=%.1f logging_ms=%.1f total_ms=%.1f",
+                    alert_id, (locked - started) * 1000, (committed - locked) * 1000,
+                    (time.perf_counter() - committed) * 1000, (time.perf_counter() - started) * 1000)
+        return inspection
+
+    def read_inspection(self, alert_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            inspection = self.get_inspection(db, alert_id)
+        if inspection is None:
+            raise HTTPException(404, "Unknown inspection")
         return inspection
 
     def dismiss_inspection(self, alert_id):
@@ -808,14 +824,14 @@ class WearAlerts:
                     headers=[("schemaVersion", event.get("schemaVersion", "1.0.0").encode()),
                              ("contentType", b"application/json"), ("action", action.encode())],
                 )
-            self.log_event("Notification sent", event["toolNo"], detail=f"Kafka · {topic} · {action}",
+            await asyncio.to_thread(self.log_event, "Notification sent", event["toolNo"], detail=f"Kafka · {topic} · {action}",
                            event_id=f'{event_key(event)}:kafka')
             try:
-                self.kafka_receipts.track(event, topic, result.partition, result.offset)
+                await asyncio.to_thread(self.kafka_receipts.track, event, topic, result.partition, result.offset)
             except Exception:
                 logger.exception("Kafka publish succeeded but consumption tracking could not be saved eventId=%s", event_key(event))
                 try:
-                    self.log_event("Kafka consumption tracking unavailable", event["toolNo"],
+                    await asyncio.to_thread(self.log_event, "Kafka consumption tracking unavailable", event["toolNo"],
                                    detail=f"eventId={event_key(event)} · could not save tracking record; publish succeeded")
                 except Exception:
                     logger.exception("Could not log Kafka tracking failure")
@@ -836,7 +852,7 @@ class WearAlerts:
             response = await client.post(self.settings.tool_wear_alert_temi_url, headers=headers)
             response.raise_for_status()
         logger.info("Temi API triggered alertId=%s status=%s", event["alertId"], response.status_code)
-        self.log_event("Notification sent", event["toolNo"], detail="Temi API",
+        await asyncio.to_thread(self.log_event, "Notification sent", event["toolNo"], detail="Temi API",
                        event_id=f'{event["alertId"]}:temi')
 
     def destination_label(self, destination):
@@ -885,33 +901,41 @@ class WearAlerts:
         self.log_event("Notification expired", expired[0][1]["toolNo"],
                        detail=f"{self.destination_label(destination)} · {len(expired)} older than {limit / 60:g} min, dropped")
 
-    async def deliver(self, destination):
+    def next_notification(self, destination):
         with closing(sqlite3.connect(self.path)) as db:
-            while True:
-                self.expire_outbox(db, destination)
-                row = db.execute(
-                    "SELECT seq, body, attempts FROM outbox WHERE destination=? AND due<=unixepoch() ORDER BY seq LIMIT 1",
-                    (destination,),
-                ).fetchone()
-                if row is None:
-                    await asyncio.sleep(1)
-                    continue
-                seq, body, attempts = row
-                event = json.loads(body)
-                try:
-                    if destination == "kafka":
-                        await self.publish(event)
-                    else:
-                        await self.notify_temi(event)
-                except Exception as exc:
-                    self.note_delivery_failure(destination, event, attempts, exc)
-                    with db:
-                        db.execute("UPDATE outbox SET attempts=attempts+1, due=unixepoch()+? WHERE seq=?",
-                                   (min(60, 2 ** min(attempts + 1, 6)), seq))
+            self.expire_outbox(db, destination)
+            return db.execute(
+                "SELECT seq, body, attempts FROM outbox WHERE destination=? AND due<=unixepoch() ORDER BY seq LIMIT 1",
+                (destination,),
+            ).fetchone()
+
+    def finish_notification(self, seq, attempts=None):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            if attempts is None:
+                db.execute("DELETE FROM outbox WHERE seq=?", (seq,))
+            else:
+                db.execute("UPDATE outbox SET attempts=attempts+1, due=unixepoch()+? WHERE seq=?",
+                           (min(60, 2 ** min(attempts + 1, 6)), seq))
+
+    async def deliver(self, destination):
+        while True:
+            row = await asyncio.to_thread(self.next_notification, destination)
+            if row is None:
+                await asyncio.sleep(1)
+                continue
+            seq, body, attempts = row
+            event = json.loads(body)
+            try:
+                if destination == "kafka":
+                    await self.publish(event)
                 else:
-                    self.last_failure_event.pop((event_key(event), destination), None)
-                    with db:
-                        db.execute("DELETE FROM outbox WHERE seq=?", (seq,))
+                    await self.notify_temi(event)
+            except Exception as exc:
+                await asyncio.to_thread(self.note_delivery_failure, destination, event, attempts, exc)
+                await asyncio.to_thread(self.finish_notification, seq, attempts)
+            else:
+                self.last_failure_event.pop((event_key(event), destination), None)
+                await asyncio.to_thread(self.finish_notification, seq)
 
     @property
     def alert_destinations(self):
@@ -926,6 +950,7 @@ class WearAlerts:
         ) if enabled]
 
     def start(self):
+        self.event_loop = asyncio.get_running_loop()
         logger.info("Tool wear alert destinations: %s (kafka=%s topic=%s, temi=%s)",
                     ",".join(self.destinations) or "none", self.settings.microscope_kafka_bootstrap_servers,
                     self.settings.tool_wear_alert_kafka_topic, bool(self.settings.tool_wear_alert_temi_url))
@@ -934,6 +959,14 @@ class WearAlerts:
             self.tasks.append(asyncio.create_task(self.kafka_receipts.run()))
 
     def notify_listeners(self, event="updated", payload=None):
+        if self.event_loop is not None and self.event_loop.is_running():
+            try:
+                current_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                current_loop = None
+            if current_loop is not self.event_loop:
+                self.event_loop.call_soon_threadsafe(self.notify_listeners, event, payload)
+                return
         for listener in self.listeners:
             if listener.full():
                 listener.get_nowait()
@@ -1024,12 +1057,20 @@ async def confirm_inspection(request: Request, alert_id: str):
     return result
 
 
+@router.get("/inspections/{alert_id}")
+async def inspection_status(request: Request, alert_id: str):
+    service = enabled_service(request)
+    return await asyncio.to_thread(service.read_inspection, alert_id)
+
+
 @router.post("/inspections/{alert_id}/second-run")
 async def second_run(request: Request, alert_id: str):
     service = enabled_service(request)
+    started = time.perf_counter()
     result = await asyncio.to_thread(service.request_second_run, alert_id)
     service.arm_second_cutting(alert_id)
     service.notify_listeners()
+    logger.info("Rework confirmation HTTP complete alertId=%s elapsed_ms=%.1f", alert_id, (time.perf_counter() - started) * 1000)
     return result
 
 

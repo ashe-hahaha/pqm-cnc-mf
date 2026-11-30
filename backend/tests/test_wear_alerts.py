@@ -1119,3 +1119,26 @@ def test_quality_marker_spread_migrates_history_without_replacing_real_qc(tmp_pa
         if point.get("qcValue") is not None:
             assert 0.003 - 1e-9 <= abs(point["qcValue"] - point["quality"]) <= 0.01 + 1e-9
             assert 17.96 <= point["qcValue"] <= 18.04
+
+
+def test_parallel_rework_confirmations_queue_once_and_arm_one_timer(tmp_path):
+    async def run():
+        _, service = make_service(tmp_path)
+        service.event_loop = asyncio.get_running_loop()
+        alert = make_alert(service)
+        confirm(service, alert)
+        receive_photo(service)
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(wear_alerts=service)))
+        results = await asyncio.gather(*(wear_alerts.second_run(request, alert["alertId"]) for _ in range(8)))
+        assert all(result["status"] == "second_run_requested" for result in results)
+        timer = service.cutting_task
+        assert timer is not None
+        await wear_alerts.second_run(request, alert["alertId"])
+        assert service.cutting_task is timer
+        notifications = [event for destination, event in outbox(service) if event.get("action") == "second_run"]
+        assert len(notifications) == 1
+        assert len([event for event in service.snapshot()["events"] if event["label"] == "Second run requested"]) == 1
+        assert (await wear_alerts.inspection_status(request, alert["alertId"]))["status"] == "second_run_requested"
+        assert not any(task["id"] == f'rework:{alert["alertId"]}' for task in service.snapshot()["tasks"])
+        await service.close()
+    asyncio.run(run())
