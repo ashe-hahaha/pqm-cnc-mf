@@ -31,7 +31,7 @@ def test_eight_balloon_histories_are_distinct_stable_and_green(tmp_path):
         assert [point["index"] for point in history] == list(range(1, 11))
         assert [point["index"] for point in history if point["qcValue"] is not None] == [3, 6, 9]
         assert all(17.964 < point["quality"] < 18.036 for point in history)
-        assert all(abs(point["quality"] - point["qcValue"]) < 0.0002 for point in history if point["qcValue"] is not None)
+        assert all(0.002999 <= abs(point["quality"] - point["qcValue"]) <= 0.010001 for point in history if point["qcValue"] is not None)
         assert all(17.964 < point["qcValue"] < 18.036 for point in history if point["qcValue"] is not None)
     for index in range(10):
         values = [history[index]["quality"] for history in histories.values()]
@@ -63,7 +63,7 @@ def test_new_wear_series_defaults_reset_and_tenth_prediction_alarm(tmp_path):
     for point in history:
         if point["measured"]:
             for key in ("diameter", "length"):
-                assert abs(point[key] - point["measured"][key]) < 0.00005
+                assert 0.001 <= abs(point[key] - point["measured"][key]) <= 0.002
     result = service.record(MockPrediction())
     assert result["prediction"]["index"] == 10 and result["alert"]["metrics"] == ["diameter", "length"]
     assert result["prediction"]["quality"] == 17.94
@@ -81,7 +81,7 @@ def test_quality_dimension_series_and_one_time_migration(tmp_path):
     fixed = service.snapshot()["fixedQualitySeries"]
     assert len(fixed) == 10 and all(17.96 <= point["quality"] <= 18.04 for point in fixed)
     assert [point["index"] for point in fixed if point["qcValue"] is not None] == [3, 6, 9]
-    assert all(abs(point["qcValue"] - point["quality"]) < 0.001 for point in fixed if point["qcValue"] is not None)
+    assert all(0.002999 <= abs(point["qcValue"] - point["quality"]) <= 0.010001 for point in fixed if point["qcValue"] is not None)
     stamp, prediction_id = result["prediction"]["timestampUtc"], result["prediction"]["predictionId"]
     with closing(sqlite3.connect(service.path)) as db, db:
         db.execute("DELETE FROM settings_migrations WHERE name='quality-dimensions-20261126'")
@@ -127,7 +127,7 @@ def test_saved_wear_history_is_migrated_once_without_changing_quality_or_timesta
     point = migrated["history"][0]
     assert (point["diameter"], point["length"], point["quality"]) == (-0.1178, -0.0041, 18.055)
     assert point["timestampUtc"] == old["timestampUtc"] and point["predictionId"] == old["predictionId"]
-    assert point["measured"] == {"diameter": -0.11779, "length": -0.00408}
+    assert point["measured"] == {"diameter": -0.1163, "length": -0.0059}
     assert migrated["thresholds"] == {"diameter": -0.121, "length": -0.005}
 
 
@@ -466,18 +466,18 @@ def test_nc_line_watcher_triggers_on_a_change_to_a_trigger_value(tmp_path):
         service.PREDICTION_DELAY_S = 0
         machine, state = service.settings.signals_machine_id, {}
         watch = lambda *rows: service.on_signals(machine, batch(*rows), state)
-        assert service.snapshot()["ncWatch"]["triggerValues"] == ["22", "29"]
+        assert service.snapshot()["ncWatch"]["triggerValues"] == ["21", "22", "23", "29"]
 
         watch((1, 20), (2, 20))            # first batch after opening: only recorded
-        watch((1, 20), (2, 20), (3, 21))   # overlapping window, a new value that is not a trigger value
-        watch((2, 20), (3, 21), (4, "29"))  # string 29 matches; this one triggers
+        watch((1, 20), (2, 20), (3, 20))   # overlapping window, a new value that is not a trigger value
+        watch((2, 20), (3, 20), (4, "29"))  # string 29 matches; this one triggers
         await asyncio.gather(*service.background)
         assert [item["index"] for item in service.snapshot()["history"]] == [1]
         assert service.snapshot()["ncWatch"]["value"] == "29"
         assert service.snapshot()["ncWatch"]["running"] is True
         assert service.snapshot()["ncWatch"]["lastTriggerAt"]
         started = [e for e in service.snapshot()["events"] if e["label"] == "Prediction started"]
-        assert started[0]["detail"] == "NC line 21 → 29"
+        assert started[0]["detail"] == "NC line 20 → 29"
 
         watch((4, 29), (5, 29), (6, 29))   # staying at 29 does not trigger again
         watch((4, 29), (5, 29), (6, 29))   # repeated old rows neither
@@ -551,7 +551,12 @@ def test_nc_line_watcher_first_batch_cooldown_and_null(tmp_path):
         service.nc_last_trigger -= 11
         service.on_signals(machine, batch((10, 29), (11, 30.0)), state)
         await asyncio.gather(*service.background)
-        assert len(service.snapshot()["history"]) == 3
+        assert len(service.snapshot()["history"]) == 2  # changing configured end lines cannot repeat this demo
+        service.reset()
+        service.nc_last_trigger -= 11
+        service.on_signals(machine, batch((12, 31)), state)
+        await asyncio.gather(*service.background)
+        assert service.snapshot()["prediction"]["index"] == 10
 
     asyncio.run(run())
 
@@ -650,7 +655,7 @@ def test_nc_line_93_samples_the_measured_diameter_without_a_prediction(tmp_path)
         restarted = WearAlerts(service.settings)           # persisted
         assert restarted.snapshot()["lastQc"]["value"] == 18.012
         service.reset()
-        assert service.snapshot()["lastQc"]["value"] == 17.9738  # Reset restores historical QC
+        assert service.snapshot()["lastQc"]["value"] == 17.9787  # Reset restores historical QC
 
     asyncio.run(run())
 
@@ -679,7 +684,7 @@ def test_demo_measurements_persist_once_and_qc_waits_for_rework_prediction(tmp_p
         assert restarted.snapshot()["lastQc"] == qc
         assert restarted.snapshot()["toolMeasurement"] == measured
         service.reset()
-        assert service.snapshot()["lastQc"]["value"] == 17.9738 and service.snapshot()["toolMeasurement"] is None
+        assert service.snapshot()["lastQc"]["value"] == 17.9787 and service.snapshot()["toolMeasurement"] is None
         await service.close()
     asyncio.run(run())
 
@@ -818,7 +823,7 @@ def test_reset_restores_the_first_nine_predictions(tmp_path):
     dates = [datetime.fromisoformat(stamp) for stamp in stamps]
     assert [(b - a).days for a, b in zip(dates, dates[1:])] == [4, 5, 4, 5, 4, 5, 4, 5]
     assert abs((datetime.now(timezone.utc) - dates[-1]).total_seconds() - 4 * 86400) < 5
-    assert snapshot["lastQc"] == {"value": 17.9738, "timestampUtc": stamps[-1], "predictionId": snapshot["history"][-1]["predictionId"]}
+    assert snapshot["lastQc"] == {"value": 17.9787, "timestampUtc": stamps[-1], "predictionId": snapshot["history"][-1]["predictionId"]}
     service.record_qc({"timestamp": "2026-11-27T01:00:00Z", "macros": {"106": 18.01}})
     assert service.snapshot()["lastQc"]["value"] == 18.01
     with closing(sqlite3.connect(service.path)) as db:
@@ -1050,3 +1055,65 @@ def test_negative_wear_migration_preserves_real_measurements_and_dates(tmp_path)
     assert point["exceeded"] == []
     assert snapshot["lastQc"]["value"] == 18.001
     assert WearAlerts(settings).snapshot()["history"] == snapshot["history"]
+
+
+@pytest.mark.parametrize("line", [21, 22, 23, 29])
+def test_each_first_run_end_line_predicts_once(tmp_path, line):
+    async def run():
+        _, service = make_service(tmp_path)
+        service.PREDICTION_DELAY_S = 0
+        service.reset()
+        state = {}
+        machine = service.settings.signals_machine_id
+        service.on_signals(machine, batch((1, 1)), state)
+        service.on_signals(machine, batch((2, line)), state)
+        await asyncio.gather(*service.background)
+        assert service.cutting["status"] == "finished"
+        assert service.snapshot()["prediction"]["index"] == 10
+        for second, other in enumerate([21, 22, 23, 29], 3):
+            service.nc_last_trigger -= 11
+            service.on_signals(machine, batch((second, other)), state)
+            if service.background:
+                await asyncio.gather(*service.background)
+        assert len([event for event in service.snapshot()["events"] if event["label"] == "Prediction started"]) == 1
+        await service.close()
+    asyncio.run(run())
+
+
+def test_historical_marker_spread_migration_preserves_dates_and_predictions(tmp_path):
+    settings, service = make_service(tmp_path)
+    service.reset()
+    before = service.snapshot()["history"]
+    with closing(sqlite3.connect(service.path)) as db, db:
+        db.execute("DELETE FROM settings_migrations WHERE name='wear-marker-spread-20261130'")
+        for seq, body in db.execute("SELECT seq, body FROM predictions").fetchall():
+            point = json.loads(body)
+            if point.get("measured"):
+                point["measured"] = {"diameter": point["diameter"], "length": point["length"]}
+                db.execute("UPDATE predictions SET body=? WHERE seq=?", (json.dumps(point), seq))
+    after = WearAlerts(settings).snapshot()["history"]
+    assert after == before
+    for point in after:
+        if point.get("measured"):
+            for key in ("diameter", "length"):
+                assert 0.001 <= abs(point[key] - point["measured"][key]) <= 0.002
+
+
+def test_quality_marker_spread_migrates_history_without_replacing_real_qc(tmp_path):
+    settings, service = make_service(tmp_path)
+    service.reset()
+    service.record_qc({"timestamp": "2026-11-30T01:00:00Z", "macros": {"106": 18.01234}})
+    actual = service.snapshot()["lastQc"]
+    with closing(sqlite3.connect(service.path)) as db, db:
+        db.execute("DELETE FROM settings_migrations WHERE name='quality-marker-spread-20261130'")
+        for seq, body in db.execute("SELECT seq, body FROM predictions").fetchall():
+            point = json.loads(body)
+            if point.get("qcValue") is not None:
+                point["qcValue"] = point["quality"]
+                db.execute("UPDATE predictions SET body=? WHERE seq=?", (json.dumps(point), seq))
+    snapshot = WearAlerts(settings).snapshot()
+    assert snapshot["lastQc"] == actual
+    for point in snapshot["history"]:
+        if point.get("qcValue") is not None:
+            assert 0.003 - 1e-9 <= abs(point["qcValue"] - point["quality"]) <= 0.01 + 1e-9
+            assert 17.96 <= point["qcValue"] <= 18.04

@@ -274,6 +274,18 @@ class WearAlerts:
                                 result["exceeded"] = [key for key in METRICS if wear_exceeded(result["actual"][key], result["thresholds"][key])]
                         db.execute(f"UPDATE {table} SET body=? WHERE seq=?", (json.dumps(item), seq))
 
+            if db.execute("INSERT OR IGNORE INTO settings_migrations VALUES ('wear-marker-spread-20261130')").rowcount:
+                for seq, body in db.execute("SELECT seq, body FROM predictions").fetchall():
+                    point = json.loads(body)
+                    point["measured"] = HISTORICAL_WEAR_MEASUREMENTS.get(point.get("index"))
+                    db.execute("UPDATE predictions SET body=? WHERE seq=?", (json.dumps(point), seq))
+
+            if db.execute("INSERT OR IGNORE INTO settings_migrations VALUES ('quality-marker-spread-20261130')").rowcount:
+                for seq, body in db.execute("SELECT seq, body FROM predictions").fetchall():
+                    point = json.loads(body)
+                    point["qcValue"] = B9_QUALITY_MEASUREMENTS.get(point.get("index"))
+                    db.execute("UPDATE predictions SET body=? WHERE seq=?", (json.dumps(point), seq))
+
         self.kafka_receipts = KafkaReceiptTracker(settings, self.path, self.log_event)
 
     def snapshot(self):
@@ -358,7 +370,7 @@ class WearAlerts:
             number = float(line)
         except (ValueError, TypeError):
             return False
-        if number in (22, 29) and status != "finished":
+        if normalize_nc(line) in nc_trigger_values(self.settings) and status != "finished":
             self.cutting = {**self.cutting, "status": "finished"}
         elif 1 <= number <= 10 and status == "waiting":
             self.cutting = {**self.cutting, "status": "cutting"}
@@ -632,7 +644,7 @@ class WearAlerts:
     def start_auto_prediction(self, previous, current, kind="start"):
         """NC-triggered prediction only; no timer-based fallback."""
         now = time.monotonic()
-        first_run_end = kind == "start" and current in ("22", "29")
+        first_run_end = kind == "start" and current in nc_trigger_values(self.settings)
         if first_run_end and (self.first_run_prediction_started or self.cutting["run"] != 1):
             logger.info("NC line %s ignored: first-run prediction already handled", current)
             return

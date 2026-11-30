@@ -289,7 +289,7 @@ export function ToolWearDashboard({ locked = false, wearDemo = null, events = []
             </div>
             <ResizableToolBlock id="photo" width={520} height={380} locked={locked} fillWidth>
               <div className="grid h-full min-h-0 grid-cols-2 gap-3">
-                <div className="min-h-0 min-w-0"><ToolImageBlock /></div>
+                <div className="min-h-0 min-w-0"><ToolImageBlock history={wearDemo?.history} /></div>
                 <div className="min-h-0 min-w-0"><CctvBlock /></div>
               </div>
             </ResizableToolBlock>

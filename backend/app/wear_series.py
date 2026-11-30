@@ -31,22 +31,22 @@ PREDICTION_SERIES: tuple[tuple[float, float, float], ...] = (
 
 DEFAULT_WEAR_THRESHOLDS = {"diameter": -0.121, "length": -0.005}
 HISTORICAL_WEAR_MEASUREMENTS = {
-    3: {"diameter": -0.11779, "length": -0.00408},
-    6: {"diameter": -0.11982, "length": -0.00449},
-    9: {"diameter": -0.12098, "length": -0.00499},
+    3: {"diameter": -0.1163, "length": -0.0059},
+    6: {"diameter": -0.1215, "length": -0.0033},
+    9: {"diameter": -0.1196, "length": -0.0066},
 }
 
 # Finished balloons B1–B8 have a separate, entirely passing quality history.
 FIXED_QUALITY_SERIES = (18.0120, 18.0100, 17.9980, 17.9930, 17.9920,
                         17.9890, 17.9889, 17.9798, 17.9737, 17.9700)
-FIXED_QUALITY_MEASUREMENTS = {3: 17.9981, 6: 17.9889, 9: 17.9738}
-B9_QUALITY_MEASUREMENTS = {3: 17.9981, 6: 17.9889, 9: 17.9738}
+FIXED_QUALITY_MEASUREMENTS = {3: 18.004, 6: 17.981, 9: 17.9787}
+B9_QUALITY_MEASUREMENTS = {3: 18.004, 6: 17.981, 9: 17.9787}
 
 # Stable, slightly different histories for B1–B8; never regenerate randomly on refresh.
 FIXED_QUALITY_BY_BALLOON = {
     f"b{balloon}": [
         {"index": index, "quality": value,
-         "qcValue": round(value + (0.0001 if (balloon + index) % 2 else -0.0001), 5)
+         "qcValue": round(value + ((0.003 + ((balloon + index) % 8) * 0.001) * (1 if index == 9 or (balloon + index) % 2 else -1)), 5)
          if index in (3, 6, 9) else None}
         for index, value in enumerate(
             (round(base + offset + ((balloon + point) % 3 - 1) * 0.0001, 5)

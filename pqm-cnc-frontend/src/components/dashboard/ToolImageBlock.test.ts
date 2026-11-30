@@ -97,7 +97,22 @@ it("provides the mode switch inside the beaker menu and handles missing local fi
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(localStorage.getItem("pqm.toolImage.mode")).toBe("local");
   await act(async () => host.querySelector("img")!.dispatchEvent(new Event("error")));
-  expect(host.textContent).toContain("Local tool image not available.");
+  expect(host.textContent).toContain("Waiting for microscope image");
   await act(async () => toggle.click());
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+});
+
+
+it("displays local photo one with the last historical measurement date and no local-mode label", async () => {
+  const history = [{ machineId: "Makino_01", toolNo: "25", timestampUtc: "2026-11-26T01:00:00Z",
+    index: 9, diameter: -0.121, length: -0.005, measured: { diameter: -0.1196, length: -0.0066 } },
+    { machineId: "Makino_01", toolNo: "25", timestampUtc: "2026-11-30T01:00:00Z", index: 10, diameter: -0.1216, length: -0.0053 }];
+  await act(async () => { setToolImageMode("local"); root.render(React.createElement(ToolImageBlock, { history })); });
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("/tool-wear/image-1.png");
+  expect(host.textContent).not.toMatch(/local/i);
+  expect(host.querySelector("time")?.dateTime).toBe("2026-11-26T01:00:00.000Z");
+  expect(host.textContent).toContain("Tool 25");
+  const resetHistory = history.slice(0, 1).map(point => ({ ...point, timestampUtc: "2026-11-27T01:00:00Z" }));
+  await act(async () => { resetToolImageMode(); root.render(React.createElement(ToolImageBlock, { history: resetHistory })); });
+  expect(host.querySelector("time")?.dateTime).toBe("2026-11-27T01:00:00.000Z");
 });
